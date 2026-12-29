@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>简表</title>
+<!-- 首屏防闪烁：必须在样式表之前同步执行，先把 data-theme 写到 <html>，
+     让第一帧就是用户真正的主题，避免「米黄闪一下再翻暗色」。 -->
+<script src="theme-boot.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <!-- 工具栏：打开 / 保存 / 导Excel -->
+  <div id="toolbar">
+    <div class="tb-left">
+      <button id="btn-open" class="tb-btn" title="打开 CSV / TSV / TXT (Ctrl+O)">打开</button>
+      <button id="btn-save" class="tb-btn" title="保存 CSV (Ctrl+S)">保存</button>
+      <button id="btn-toexcel" class="tb-btn" title="导出为 Excel (.xlsx)">导Excel</button>
+      <span class="tb-sep"></span>
+      <button id="btn-format" class="tb-btn" title="格式转换：大写/小写/去空格/千分位">格式▾</button>
+      <button id="btn-freeze" class="tb-btn" title="冻结/取消冻结首列">冻结首列</button>
+      <button id="btn-settings" class="tb-btn" title="设置 / 帮助">设置</button>
+    </div>
+    <div class="tb-right">
+      <button id="btn-replace" class="tb-btn" title="查找替换 (Ctrl+H)">替换</button>
+      <button id="btn-find" class="tb-btn" title="查找内容 (Ctrl+F)">查找</button>
+      <button id="btn-top" class="tb-btn tb-jump" title="跳到首行">▲</button>
+      <button id="btn-bottom" class="tb-btn tb-jump" title="跳到末行">▼</button>
+    </div>
+  </div>
+
+  <!-- 查找栏：Ctrl+F 呼出，回车查找下一个；Ctrl+H 展开替换 -->
+  <div id="findbar" class="hidden">
+    <span class="find-label">查找</span>
+    <input id="find-input" type="text" placeholder="输入内容，回车查找下一个" autocomplete="off" spellcheck="false">
+    <span id="find-count">0 / 0</span>
+    <button id="find-prev" title="上一个 (Shift+Enter)">↑</button>
+    <button id="find-next" title="下一个 (Enter)">↓</button>
+    <button id="find-replace-toggle" class="find-replace-toggle" title="展开替换 (Ctrl+H)">替换▾</button>
+    <button id="find-close" title="关闭 (Esc)">×</button>
+    <div id="replace-row" class="hidden">
+      <span class="find-label">替换为</span>
+      <input id="replace-input" type="text" placeholder="替换成的内容（留空即删除）" autocomplete="off" spellcheck="false">
+      <button id="replace-one" title="替换当前一处 (Enter)">替换</button>
+      <button id="replace-all" title="全部替换">全部替换</button>
+    </div>
+  </div>
+
+  <!-- 右键菜单：插入/删除行列 -->
+  <div id="ctx-menu" class="ctx-menu hidden">
+    <div class="ctx-item" data-act="ins-row-above" data-ro>在上方插入行</div>
+    <div class="ctx-item" data-act="ins-row-below" data-ro>在下方插入行</div>
+    <div class="ctx-item" data-act="ins-col-left" data-ro>在左侧插入列</div>
+    <div class="ctx-item" data-act="ins-col-right" data-ro>在右侧插入列</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item danger" data-act="del-rows" data-ro>删除选中行</div>
+    <div class="ctx-item danger" data-act="del-cols" data-ro>删除选中列</div>
+  </div>
+
+  <!-- 格式菜单 -->
+  <div id="format-menu" class="ctx-menu hidden">
+    <div class="ctx-item" data-fmt="upper">转为大写</div>
+    <div class="ctx-item" data-fmt="lower">转为小写</div>
+    <div class="ctx-item" data-fmt="trim">去除首尾空格</div>
+    <div class="ctx-item" data-fmt="thousands">数字加千分位</div>
+  </div>
+
+  <!-- 页签栏：多文档工作区 -->
+  <div id="tabbar"></div>
+
+  <!-- Sheet 切换栏（Excel 多工作表 / CSV 时隐藏） -->
+  <div id="sheetbar" class="hidden"></div>
+
+  <!-- 表格主体：虚拟滚动 -->
+  <div id="sheet-host">
+    <div id="grid-scroll">
+      <div id="grid-spacer">
+        <div id="grid-content"></div>
+      </div>
+    </div>
+    <div id="grid-empty">拖动文件到此处，或点「打开」选择 CSV / TSV / TXT 文件</div>
+  </div>
+
+  <!-- 状态栏 -->
+  <div id="statusbar">
+    <div class="sb-left">
+      <span id="sb-encoding">UTF-8</span>
+      <span id="sb-delim">分隔符 ,</span>
+      <span id="sb-source">CSV</span>
+      <span id="sb-rows">共 0 行</span>
+      <span id="sb-cols">0 列</span>
+    </div>
+    <div class="sb-right">
+      <span id="sb-stat" title="选中区域的统计：计数/求和/平均值"></span>
+      <span id="sb-sel">A1</span>
+      <span id="sb-snap" class="hidden" title="当前表格数据量较大，为避免界面卡顿已暂停自动崩溃备份；请及时按 Ctrl+S 手动保存">自动备份已暂停</span>
+      <span id="sb-size">0 B</span>
+      <span id="sb-theme">跟随系统</span>
+    </div>
+  </div>
+</div>
+
+<!-- 设置面板 -->
+<div id="settings-panel" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head"><span>设置</span><span class="modal-close" data-close="settings-panel">×</span></div>
+    <div class="modal-body">
+      <section>
+        <h4>CSV 保存</h4>
+        <label class="row"><span>编码</span>
+          <select id="set-encoding">
+            <option value="auto">自动（沿用原文件编码）</option>
+            <option value="utf-8">UTF-8</option>
+            <option value="utf-8-bom">UTF-8 with BOM</option>
+            <option value="gbk">GBK（中文 Excel 兼容）</option>
+          </select>
+        </label>
+        <label class="row"><span>分隔符</span>
+          <select id="set-delim">
+            <option value=",">逗号 ,</option>
+            <option value=";">分号 ;</option>
+            <option value="tab">制表符 Tab</option>
+            <option value="|">竖线 |</option>
+          </select>
+        </label>
+        <label class="row"><span>导出带 BOM</span><input type="checkbox" id="set-bom"></label>
+        <p class="hint">提示：UTF-8 带 BOM 可避免 Excel 打开中文 CSV 乱码。GBK 无法表示 emoji/生僻字，会拒绝保存并提示改用 UTF-8。</p>
+      </section>
+      <section>
+        <h4>外观</h4>
+        <div class="row" style="align-items:flex-start;">
+          <span style="min-width:90px;flex:none;padding-top:8px;">主题</span>
+          <div class="theme-cards" id="theme-cards">
+            <!-- 8 个迷你窗口预览卡片由 app.js 按 THEME_PREVIEW_ORDER 生成（与简记一致） -->
+          </div>
+          <input type="hidden" id="set-theme" value="follow">
+        </div>
+        <label class="row"><span>字体</span><select id="set-font"></select></label>
+        <label class="row"><span>字号</span><input type="number" id="set-size" min="9" max="28" value="13"></label>
+      </section>
+      <section>
+        <h4>文件</h4>
+        <label class="row"><span>最近文件数</span><input type="number" id="set-recent" min="0" max="50" value="10"></label>
+        <div id="recent-list" class="recent-list"></div>
+        <button id="btn-clear-recent" class="sub-btn">清空最近记录</button>
+      </section>
+      <section>
+        <h4>数据清理</h4>
+        <p id="usage-preview" class="hint">正在统计缓存占用…</p>
+        <button id="btn-cleanup" class="sub-btn danger">清理缓存数据</button>
+        <p class="hint">只清理崩溃快照与临时文件，绝不删除你的表格文件、配置或窗口状态。</p>
+      </section>
+    </div>
+    <div class="modal-foot">
+      <button id="btn-save-settings" class="primary">保存设置</button>
+      <button class="cancel" data-close="settings-panel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 关闭确认弹窗：有未保存修改时出现，三选一，避免把“取消”误当“放弃修改” -->
+<div id="close-panel" class="overlay hidden">
+  <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="close-title">
+    <div class="modal-head"><span id="close-title">有未保存的修改</span></div>
+    <div class="modal-body">
+      <p class="close-text">以下表格有未保存的修改：</p>
+      <p id="close-dirty-names" class="close-names"></p>
+      <p class="hint">选择「保存并退出」会依次保存；选择「不保存，直接退出」会丢弃这些修改。</p>
+    </div>
+    <div class="modal-foot close-foot">
+      <button id="close-cancel" class="cancel">取消</button>
+      <button id="close-discard" class="cancel danger-btn">不保存，直接退出</button>
+      <button id="close-save" class="primary">保存并退出</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>
