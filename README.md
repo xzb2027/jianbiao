@@ -1,10 +1,25 @@
-# 简表 v2027.1.1
+# 简表
 
-轻量级 CSV / Excel 表格查看与编辑器，Windows 专用，完全离线。
+> 轻量、离线的 Windows CSV / Excel 表格查看与编辑器。
 
-- 技术栈：Tauri 2 + Rust + 原生 JavaScript（无前端打包步骤）
-- 界面：7 套固定主题（纯净素白、护眼米黄、淡豆沙绿、淡中国红、沉敛暗紫、深邃暗黑、墨绿护眼）+ 跟随系统；跟随系统时浅色用「纯净素白」，深色用「深邃暗黑」；设置页以 8 个窗口样式预览卡片点选
-- 数据：优先写入程序目录 `data\`（需可写）；否则自动回退到 `%APPDATA%\com.jianbiao.viewer`
+**[下载最新版](https://github.com/xzb2027/jianbiao/releases/latest)** · 安装包 `Jianbiao_v2027.1.1_Setup.exe` / 绿色版 `Jianbiao_v2027.1.1_Portable.zip`
+
+- **平台**：Windows 10/11 x64
+- **技术栈**：Tauri 2 + Rust + 原生 JavaScript
+- **数据**：本地文件；优先写程序目录 `data\`，否则回退到 `%APPDATA%\com.jianbiao.viewer`
+- **界面**：7 套固定主题 + 跟随系统
+
+![简表主界面](docs/previews/main.png)
+
+## 这是什么
+
+简表是给日常查看、核对和轻量编辑表格用的本地工具：支持多页签处理 CSV / TSV / TXT，能只读预览常见 Excel 工作簿，也能在十万行的大表里流畅滚动。文件只在本机打开和保存，不上传、不联网。
+
+## 快速开始
+
+1. 打开 [Releases](https://github.com/xzb2027/jianbiao/releases/latest) 下载安装包或绿色版。
+2. 安装版按向导安装；绿色版解压后直接运行 `简表.exe`。
+3. 打开或拖入 CSV / Excel 文件即可开始查看和编辑。
 
 ## 功能
 
@@ -26,12 +41,6 @@
 - **编码与 BOM**：编码设为「自动（沿用原文件编码）」时，已有 CSV 保存沿用原文件编码与 BOM 状态；新建空白表默认按 UTF-8 保存，是否带 BOM 跟随「导出带 BOM」勾选（默认勾选）。显式选 `UTF-8 with BOM` 恒带 BOM，`GBK` 不带 BOM，显式 `UTF-8` 看复选框。
 - **分隔符**：设置里的「分隔符」只作为新建空白表的默认值；打开已有 CSV 时自动探测并沿用该文件自己的分隔符。
 - **体积上限**：CSV 打开上限 200 MB；Excel 只读预览无大小护栏，超大 xlsx/xlsb 可能占用较多内存。
-
-## 界面预览
-
-匿名样例 CSV 在主界面的显示效果（深色主题，12 行 × 6 列）：
-
-![简表主界面](docs/previews/main.png)
 
 ## 快捷键
 
