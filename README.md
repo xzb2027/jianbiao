@@ -5,7 +5,7 @@
 **[下载最新版](https://github.com/xzb2027/jianbiao/releases/latest)** · 安装包 `Jianbiao_v2027.1.2_Setup.exe` / 绿色版 `Jianbiao_v2027.1.2_Portable.zip`
 
 - **平台**：Windows 10/11 x64
-- **Code signing policy**：[签名政策（CODE_SIGNING_POLICY.md）](CODE_SIGNING_POLICY.md)
+- **Windows 签名**：当前 Windows 产物未做 Authenticode 代码签名，SmartScreen 可能提示未知发布者。
 - **技术栈**：Tauri 2 + Rust + 原生 JavaScript
 - **数据**：本地文件；优先写程序目录 `data\`，否则回退到 `%APPDATA%\com.jianbiao.viewer`
 - **界面**：7 套固定主题 + 跟随系统
