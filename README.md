@@ -2,7 +2,7 @@
 
 > 轻量、离线的 Windows CSV / Excel 表格查看与编辑器。
 
-**[下载最新版](https://github.com/xzb2027/jianbiao/releases/latest)** · 安装包 `Jianbiao_v2027.1.1_Setup.exe` / 绿色版 `Jianbiao_v2027.1.1_Portable.zip`
+**[下载最新版](https://github.com/xzb2027/jianbiao/releases/latest)** · 安装包 `Jianbiao_v2027.1.2_Setup.exe` / 绿色版 `Jianbiao_v2027.1.2_Portable.zip`
 
 - **平台**：Windows 10/11 x64
 - **Code signing policy**：[签名政策（CODE_SIGNING_POLICY.md）](CODE_SIGNING_POLICY.md)
@@ -25,7 +25,7 @@
 ## 功能
 
 - 多页签查看/编辑 CSV、TSV、TXT，自动识别 UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK 编码，保存时默认沿用原编码（可在设置中指定固定保存编码）
-- 只读预览 Excel（xlsx / xlsm / xls / xlsb / ods）多工作表，可导出为新的 xlsx；Excel 预览不设大小护栏，超大文件可能占用较多内存
+- 只读预览 Excel（xlsx / xlsm / xls / xlsb / ods）多工作表，可导出为新的 xlsx；工作表按 A1 补齐后的范围超过 200 万单元格会明确提示拒绝，避免内存耗尽（xlsx/xlsb 边读边校验；.ods 由解析库先整本读入，超大文件仍可能占用较多内存）
 - 大表双向虚拟滚动，十万行也能流畅浏览；支持冻结首列、拖动列宽、选中区域统计
 - 查找替换、列排序、插入/删除行列、撤销重做（每个页签 50 步；按改动行/列差量记录，不再每次编辑整表拷贝）
 - TSV 复制粘贴、从 Excel 直接粘贴多行多列
@@ -41,7 +41,7 @@
 - **换行符归一化**：读取时 CRLF、单独 CR 以及单元格内换行统一转为 LF，保存时统一写 LF，不做原样换行符往返。
 - **编码与 BOM**：编码设为「自动（沿用原文件编码）」时，已有 CSV 保存沿用原文件编码与 BOM 状态；新建空白表默认按 UTF-8 保存，是否带 BOM 跟随「导出带 BOM」勾选（默认勾选）。显式选 `UTF-8 with BOM` 恒带 BOM，`GBK` 不带 BOM，显式 `UTF-8` 看复选框。
 - **分隔符**：设置里的「分隔符」只作为新建空白表的默认值；打开已有 CSV 时自动探测并沿用该文件自己的分隔符。
-- **体积上限**：CSV 打开上限 200 MB；Excel 只读预览无大小护栏，超大 xlsx/xlsb 可能占用较多内存。
+- **体积上限**：CSV 打开上限 200 MB，同时限制最多 100 万行、200 万个单元格；Excel 只读预览按 A1 补齐后的工作表范围最多 200 万个单元格，超限会在分配整表内存前提示拒绝（.ods 由解析库先整本读入，超大文件仍可能占用较多内存）。
 
 ## 快捷键
 

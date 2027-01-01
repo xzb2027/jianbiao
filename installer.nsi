@@ -1,6 +1,6 @@
 ; 简表 NSIS 安装脚本
 !define APP_NAME "简表"
-!define APP_VERSION "2027.1.1"
+!define APP_VERSION "2027.1.2"
 !define APP_EXE "简表.exe"
 !define SRC_EXE "jianbiao.exe"
 !define APP_PUBLISHER "简表"

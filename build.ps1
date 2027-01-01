@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-简表 v2027.1.1 一键校验 / 测试 / 编译 / 打包脚本
+简表 v2027.1.2 一键校验 / 测试 / 编译 / 打包脚本
 用法：
   powershell -ExecutionPolicy Bypass -File .\build.ps1
   powershell -ExecutionPolicy Bypass -File .\build.ps1 -CheckOnly
@@ -48,7 +48,7 @@ Step '校验版本与必需文件'
 
 $versionText = Read-RootText 'VERSION.txt'
 $versionMatch = [regex]::Match($versionText, '(\d{4}\.\d+\.\d+)')
-if (-not $versionMatch.Success) { Fail 'VERSION.txt 中找不到版本号（例如 2027.1.1）' }
+if (-not $versionMatch.Success) { Fail 'VERSION.txt 中找不到版本号（例如 2027.1.2）' }
 $Version = $versionMatch.Groups[1].Value
 Info "目标版本：$Version"
 
@@ -56,7 +56,7 @@ $versionChecks = @(
     @{ Path = 'src-tauri\tauri.conf.json'; Pattern = '"version"\s*:\s*"([^"]+)"' },
     @{ Path = 'src-tauri\Cargo.toml';     Pattern = '(?m)^\s*version\s*=\s*"([^"]+)"' },
     @{ Path = 'installer.nsi';            Pattern = '!define\s+APP_VERSION\s+"([^"]+)"' },
-    @{ Path = 'README.md';                Pattern = '简表 v(\d{4}\.\d+\.\d+)' },
+    @{ Path = 'README.md';                Pattern = 'Jianbiao_v(\d{4}\.\d+\.\d+)_Setup\.exe' },
     @{ Path = '编译指南.md';               Pattern = '目标版本：`(\d{4}\.\d+\.\d+)`' }
 )
 

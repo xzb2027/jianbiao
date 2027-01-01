@@ -1,6 +1,6 @@
 [package]
 name = "jianbiao"
-version = "2027.1.1"
+version = "2027.1.2"
 description = "简表 轻量级 CSV / Excel 表格查看器"
 authors = [""]
 edition = "2021"

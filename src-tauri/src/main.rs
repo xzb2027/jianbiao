@@ -68,6 +68,13 @@ struct BookInfo {
     delimiter: String,  // CSV 时给出检测到的分隔符
 }
 
+// ============ 打开体积护栏 ============
+// 字节上限在读取前检查并限流读取，行/单元格上限在解析/分配前检查，避免大文件先撑爆内存再报错。
+const MAX_CSV_OPEN_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_CSV_ROWS: usize = 1_000_000;
+const MAX_CSV_CELLS: usize = 2_000_000;
+const MAX_EXCEL_CELLS: usize = 2_000_000;
+
 // ============ 编码 ============
 
 fn detect_and_decode(bytes: &[u8]) -> (String, String) {
@@ -237,16 +244,33 @@ fn detect_delimiter(text: &str) -> u8 {
     best
 }
 
-fn parse_csv_text(text: &str, delimiter: u8) -> Result<Vec<Vec<String>>, String> {
+fn parse_csv_text_limited(
+    text: &str,
+    delimiter: u8,
+    max_rows: usize,
+    max_cells: usize,
+) -> Result<Vec<Vec<String>>, String> {
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(false).delimiter(delimiter).flexible(true)
         .from_reader(text.as_bytes());
     let mut rows = Vec::new();
+    let mut cells = 0usize;
     for result in rdr.records() {
         let record = result.map_err(|e| format!("CSV 解析失败: {}", e))?;
+        if rows.len() >= max_rows {
+            return Err(format!("表格行数超过安全上限（最多 {} 行），请拆分后再打开。", max_rows));
+        }
+        cells = cells.saturating_add(record.len());
+        if cells > max_cells {
+            return Err(format!("表格单元格数量超过安全上限（最多 {} 个），请拆分后再打开。", max_cells));
+        }
         rows.push(record.iter().map(|s| s.to_string()).collect());
     }
     Ok(rows)
+}
+
+fn parse_csv_text(text: &str, delimiter: u8) -> Result<Vec<Vec<String>>, String> {
+    parse_csv_text_limited(text, delimiter, MAX_CSV_ROWS, MAX_CSV_CELLS)
 }
 
 fn rows_to_csv(rows: &[Vec<String>], delimiter: u8) -> Result<String, String> {
@@ -298,14 +322,27 @@ fn data_to_string(d: &calamine::Data) -> String {
     }
 }
 
+// 统一校验工作表按 A1 补齐后的矩形面积，防止稀疏远单元格被放大成巨大内存；u128 避免乘法溢出。
+fn check_excel_area(rows: usize, cols: usize) -> Result<(), String> {
+    let cells = rows as u128 * cols as u128;
+    if cells > MAX_EXCEL_CELLS as u128 {
+        return Err(format!(
+            "工作表范围过大（按 A1 补齐后约 {} 行 × {} 列，共 {} 个单元格，超过安全上限 {}），为避免内存不足已拒绝打开。请拆分或缩小工作表后再试。",
+            rows, cols, cells, MAX_EXCEL_CELLS
+        ));
+    }
+    Ok(())
+}
+
 // 读某个工作表为行矩阵。range.start() 给出左上角真实坐标，用于把空白前导行列补齐到 A1。
-fn read_sheet_rows(range: &calamine::Range<calamine::Data>) -> Vec<Vec<String>> {
+fn read_sheet_rows(range: &calamine::Range<calamine::Data>) -> Result<Vec<Vec<String>>, String> {
     let (start_row, start_col) = range.start().unwrap_or((0, 0));
     let (end_row, end_col) = range.end().unwrap_or((0, 0));
     let sr = start_row as usize;
     let sc = start_col as usize;
     let er = end_row as usize + 1;
     let ec = end_col as usize + 1;
+    check_excel_area(er, ec)?;
     let mut rows = vec![vec![String::new(); ec]; er];
     for (row_idx, row) in rows.iter_mut().enumerate().take(er).skip(sr) {
         for col_idx in sc..ec {
@@ -314,7 +351,7 @@ fn read_sheet_rows(range: &calamine::Range<calamine::Data>) -> Vec<Vec<String>> 
             }
         }
     }
-    rows
+    Ok(rows)
 }
 
 // 打开工作簿并取工作表信息（供 inspect_file 用）
@@ -335,29 +372,118 @@ fn inspect_excel(path: &Path) -> Result<BookInfo, String> {
     Ok(BookInfo { path: path.to_string_lossy().to_string(), sheets, source: ext, delimiter: String::new() })
 }
 
+fn resolve_excel_sheet(names: &[String], sheet: &str) -> Result<String, String> {
+    if sheet.is_empty() {
+        names.first().cloned().ok_or_else(|| "工作簿中没有工作表".to_string())
+    } else if names.iter().any(|n| n == sheet) {
+        Ok(sheet.to_string())
+    } else {
+        Err(format!("找不到工作表「{}」", sheet))
+    }
+}
+
+fn make_excel_doc(path: &Path, sheets: Vec<String>, sheet: String, rows: Vec<Vec<String>>) -> TableDoc {
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let ext = path.extension().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    TableDoc {
+        path: path.to_string_lossy().to_string(), rows, delimiter: String::new(),
+        encoding: String::new(), size, readonly: true, sheet,
+        sheets, source: ext,
+    }
+}
+
+// xlsx/xlsb 流式读取：边读边校验按 A1 补齐后的矩形面积与非空单元格数，
+// 在分配整表内存之前就拒绝稀疏远单元格/超大工作表，避免 calamine 的稠密 Range 先把内存撑爆。
+fn collect_excel_rows<'a, E, F>(
+    mut next: F,
+    sheet: &str,
+) -> Result<Vec<Vec<String>>, String>
+where
+    E: std::fmt::Display,
+    F: FnMut() -> Result<Option<calamine::Cell<calamine::DataRef<'a>>>, E>,
+{
+    let mut raw: Vec<((u32, u32), calamine::Data)> = Vec::new();
+    let mut max_row = 0u32;
+    let mut max_col = 0u32;
+    loop {
+        let cell = match next() {
+            Ok(Some(cell)) => cell,
+            Ok(None) => break,
+            Err(e) => return Err(format!("读取工作表「{}」失败: {}", sheet, e)),
+        };
+        let (row, col) = cell.get_position();
+        if matches!(cell.get_value(), calamine::DataRef::Empty) {
+            continue;
+        }
+        if row > max_row { max_row = row; }
+        if col > max_col { max_col = col; }
+        check_excel_area(max_row as usize + 1, max_col as usize + 1)?;
+        if raw.len() >= MAX_EXCEL_CELLS {
+            return Err(format!(
+                "工作表「{}」非空单元格数量超过安全上限 {}，为避免内存不足已拒绝打开。请拆分或缩小工作表后再试。",
+                sheet, MAX_EXCEL_CELLS
+            ));
+        }
+        raw.push(((row, col), cell.get_value().clone().into()));
+    }
+    let row_count = max_row as usize + 1;
+    let col_count = max_col as usize + 1;
+    check_excel_area(row_count, col_count)?;
+    let mut rows = vec![vec![String::new(); col_count]; row_count];
+    for ((row, col), data) in raw {
+        rows[row as usize][col as usize] = data_to_string(&data);
+    }
+    Ok(rows)
+}
+
 // 读指定工作表为 TableDoc（Excel 一律只读，避免改完无法写回 xlsx）
 fn read_excel_doc(path: &Path, sheet: &str) -> Result<TableDoc, String> {
     use calamine::Reader;
+    let ext = path.extension().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    // 旧版 .xls 走全表解析，提前把 calamine 内部单元格上限收到业务上限，避免打开阶段先分配上亿单元格。
+    if ext == "xls" {
+        let file = fs::File::open(path).map_err(|e| format!("打开 Excel 失败: {}", e))?;
+        let mut options = calamine::XlsOptions::default();
+        options.max_cells = MAX_EXCEL_CELLS;
+        let mut wb = match calamine::Xls::new_with_options(std::io::BufReader::new(file), options) {
+            Ok(wb) => wb,
+            Err(calamine::XlsError::CellLimitExceeded { .. }) => {
+                return Err(format!(
+                    "Excel 工作簿单元格数量超过安全上限 {}，为避免内存不足已拒绝打开。请拆分或缩小工作簿后再试。",
+                    MAX_EXCEL_CELLS
+                ));
+            }
+            Err(e) => return Err(format!("打开 Excel 失败: {}", e)),
+        };
+        let names = wb.sheet_names();
+        let target = resolve_excel_sheet(&names, sheet)?;
+        let range = wb.worksheet_range(&target)
+            .map_err(|e| format!("读取工作表「{}」失败: {}", target, e))?;
+        let rows = read_sheet_rows(&range)?;
+        return Ok(make_excel_doc(path, names, target, rows));
+    }
     let mut wb = calamine::open_workbook_auto(path)
         .map_err(|e| format!("打开 Excel 失败: {}", e))?;
     let names = wb.sheet_names();
-    let target = if sheet.is_empty() {
-        names.first().cloned().ok_or("工作簿中没有工作表")?
-    } else if names.iter().any(|n| n == sheet) {
-        sheet.to_string()
-    } else {
-        return Err(format!("找不到工作表「{}」", sheet));
+    let target = resolve_excel_sheet(&names, sheet)?;
+    let rows = match &mut wb {
+        calamine::Sheets::Xlsx(xlsx) => {
+            let mut reader = xlsx.worksheet_cells_reader(&target)
+                .map_err(|e| format!("读取工作表「{}」失败: {}", target, e))?;
+            collect_excel_rows(|| reader.next_cell(), &target)?
+        }
+        calamine::Sheets::Xlsb(xlsb) => {
+            let mut reader = xlsb.worksheet_cells_reader(&target)
+                .map_err(|e| format!("读取工作表「{}」失败: {}", target, e))?;
+            collect_excel_rows(|| reader.next_cell(), &target)?
+        }
+        other => {
+            let range = other.worksheet_range(&target)
+                .map_err(|e| format!("读取工作表「{}」失败: {}", target, e))?;
+            read_sheet_rows(&range)?
+        }
     };
-    let range = wb.worksheet_range(&target)
-        .map_err(|e| format!("读取工作表「{}」失败: {}", target, e))?;
-    let rows = read_sheet_rows(&range);
-    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let ext = path.extension().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    Ok(TableDoc {
-        path: path.to_string_lossy().to_string(), rows, delimiter: String::new(),
-        encoding: String::new(), size, readonly: true, sheet: target,
-        sheets: names, source: ext,
-    })
+    Ok(make_excel_doc(path, names, target, rows))
 }
 
 // 换行归一化：无 \r 时零拷贝直接返回；有 \r 时单次遍历原地构建，同时处理 CRLF 与 CR。
@@ -381,15 +507,37 @@ fn normalize_newlines(s: String) -> String {
     out
 }
 
-fn read_csv_doc(path: &Path, forced_delim: Option<&str>) -> Result<TableDoc, String> {
-    let bytes = fs::read(path).map_err(|e| format!("读取失败: {}", e))?;
-    let size = bytes.len() as u64;
-    // 大文件护栏：全量读 + 解码 + Vec<Vec<String>> 的内存放大约 10 倍，
-    // 超限文件在 4GB 机器上会无提示 OOM。超过 200MB 明确拒绝并提示，而非静默猝死。
-    const MAX_OPEN_BYTES: u64 = 200 * 1024 * 1024;
-    if size > MAX_OPEN_BYTES {
-        return Err(format!("文件 {:.0} MB 超过安全上限 200 MB，全量加载可能耗尽内存。请拆分后再打开。", size as f64 / 1048576.0));
+fn csv_too_large_error(size: u64, max_bytes: u64) -> String {
+    format!(
+        "文件 {:.0} MB 超过安全上限 {:.0} MB，全量加载可能耗尽内存。请拆分后再打开。",
+        size as f64 / 1048576.0,
+        max_bytes as f64 / 1048576.0
+    )
+}
+
+// 先检查文件大小再限流读取：绝不把超过上限的文件整块读进内存后才报错。
+fn read_csv_bytes_limited(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let file = fs::File::open(path).map_err(|e| format!("读取失败: {}", e))?;
+    let meta = file.metadata().map_err(|e| format!("读取失败: {}", e))?;
+    if meta.len() > max_bytes {
+        return Err(csv_too_large_error(meta.len(), max_bytes));
     }
+    let mut bytes = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    limited.read_to_end(&mut bytes).map_err(|e| format!("读取失败: {}", e))?;
+    // 复核实际读到的字节数，防止检查后文件继续增长，或特殊文件大小与实际读数不一致。
+    if bytes.len() as u64 > max_bytes {
+        return Err(csv_too_large_error(bytes.len() as u64, max_bytes));
+    }
+    Ok(bytes)
+}
+
+fn read_csv_doc(path: &Path, forced_delim: Option<&str>) -> Result<TableDoc, String> {
+    // 大文件护栏：全量读 + 解码 + Vec<Vec<String>> 的内存放大约 10 倍，
+    // 超限文件在 4GB 机器上会无提示 OOM。先查大小并限流读取，超过 200MB 明确拒绝而非静默猝死。
+    let bytes = read_csv_bytes_limited(path, MAX_CSV_OPEN_BYTES)?;
+    let size = bytes.len() as u64;
     let (encoding, raw) = detect_and_decode(&bytes);
     drop(bytes);  // 解码后原始字节不再需要，及时释放，降低峰值内存
     // GBK 兜底解码永不失败：随机二进制会被硬解成乱码且保存后不可逆。
@@ -1228,5 +1376,60 @@ mod tests {
         let targets = cleanup_targets(&dir.join("not_there"));
         assert!(targets.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_csv_limited_enforces_row_and_cell_limits() {
+        let text = "a,b\n1,2\n";
+        let rows = parse_csv_text_limited(text, b',', 2, 4).unwrap();
+        assert_eq!(rows, vec![vec!["a", "b"], vec!["1", "2"]]);
+        let row_err = parse_csv_text_limited(text, b',', 1, 10).unwrap_err();
+        assert!(row_err.contains("行数"), "{}", row_err);
+        let cell_err = parse_csv_text_limited(text, b',', 10, 3).unwrap_err();
+        assert!(cell_err.contains("单元格"), "{}", cell_err);
+    }
+
+    #[test]
+    fn csv_size_guard_rejects_before_reading_whole_file() {
+        let dir = fresh_temp_dir("csv_guard");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.csv");
+        fs::write(&path, b"0123456789").unwrap();
+        let err = read_csv_bytes_limited(&path, 5).unwrap_err();
+        assert!(err.contains("超过安全上限"), "{}", err);
+        let bytes = read_csv_bytes_limited(&path, 10).unwrap();
+        assert_eq!(bytes, b"0123456789");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excel_area_guard_handles_boundary_and_overflow() {
+        assert!(check_excel_area(1000, 2000).is_ok());
+        assert!(check_excel_area(1_048_576, 16_384).is_err());
+        assert!(check_excel_area(usize::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn collect_excel_rows_streams_sparse_cells_and_rejects_far_cells() {
+        let cells = vec![
+            calamine::Cell::new((4, 1), calamine::DataRef::SharedString("x")),
+            calamine::Cell::new((0, 0), calamine::DataRef::Empty),
+        ];
+        let mut iter = cells.into_iter();
+        let rows = collect_excel_rows(
+            || Ok::<Option<calamine::Cell<calamine::DataRef<'_>>>, String>(iter.next()),
+            "S",
+        ).unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[4][1], "x");
+        assert_eq!(rows[0][0], "");
+
+        let far = vec![calamine::Cell::new((1_048_575, 16_383), calamine::DataRef::SharedString("x"))];
+        let mut iter = far.into_iter();
+        let err = collect_excel_rows(
+            || Ok::<Option<calamine::Cell<calamine::DataRef<'_>>>, String>(iter.next()),
+            "S",
+        ).unwrap_err();
+        assert!(err.contains("范围过大"), "{}", err);
     }
 }
